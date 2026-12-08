@@ -1,0 +1,62 @@
+name: Benchmark integrity
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: benchmark-file-integrity
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check published task bytes, project membership and release pin
+        run: |
+          python3 -I - <<'PYTHON'
+          from hashlib import sha256
+          import json
+          from pathlib import Path
+
+          expected_pin = {
+              "repository": "philipbankier/agent-contribution-kit",
+              "tag": "v0.1.0-dev.4",
+              "asset": "agent-contribution-kit-0.1.0-dev.4.zip",
+              "sha256": "5754b8119cd1d474339e303d0b4c268fe2cc9bda1e3c779798143e824abc0168"
+          }
+          tasks = {
+              "tasks/cagematch-hand/original-seed-v1": [
+                  "680670df56903af8a095524ac4a5cdcc3e591e60d92a170ae8c965837554219c",
+                  "999f4e7b8af9b9d2ef1a027813f4d0e747ebf707e2227d190808d91c578e83b8"
+              ],
+              "tasks/cagematch-hand/video-required-v1": [
+                  "43ccad8a5d0e5309d352fce3eadc2fd34d07f5adc9ec28489edf7eeee82bf182",
+                  "41df12bb27a71cdc7f8018b6d920dbe4a690b5bce3fada6d9ce3aa9837cbeb6a"
+              ],
+              "tasks/impossible-sculpture/desktop-v2": [
+                  "6440e815b2c9e625c733c79281f47b18da05468ca57d1ce780c89194848a504a",
+                  "e2be291c837c6acb13896d84b4eb1c159bf7e25cc51e5b85825ab70f03793225"
+              ]
+          }
+
+          project = json.loads(Path('project.json').read_text())
+          policy = json.loads(Path('.github/contribute/policy.json').read_text())
+          pin = json.loads(Path('.github/contribute/toolchain.json').read_text())
+          if pin != expected_pin or project['kit_version'] != pin['tag'][1:]:
+              raise SystemExit('Kit version or release digest changed.')
+          paths = [directory + '/task.json' for directory in tasks]
+          if sorted(paths) != sorted(project['tasks']) or project['repository'] != policy['repository']:
+              raise SystemExit('Project membership or policy destination mismatch.')
+          for directory, (task_hash, seed_hash) in tasks.items():
+              task = Path(directory, 'task.json').read_bytes()
+              seed = Path(directory, 'seed.txt').read_bytes()
+              if sha256(task).hexdigest() != task_hash or sha256(seed).hexdigest() != seed_hash:
+                  raise SystemExit('Task or seed digest mismatch in ' + directory)
+              if json.loads(task)['seed']['sha256'] != seed_hash:
+                  raise SystemExit('Task points to another seed in ' + directory)
+          print('Verified all three task definitions, seeds and the dev.4 release pin.')
+          PYTHON
